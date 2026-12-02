@@ -58,8 +58,9 @@ python3 -m http.server 8080
 
 ### Deploying
 
-`.github/workflows/pages.yml` runs the tests and publishes the site to GitHub Pages on
-every push to `main`. Enable it under *Settings → Pages → Source: GitHub Actions*.
+The site is hosted on Cloudflare Pages: no build command, output directory `/`.
+Every push to the production branch goes live automatically.
+`.github/workflows/test.yml` runs the unit tests on every push.
 
 ### Tests
 
