@@ -414,7 +414,6 @@ function viewAllTime(sel) {
     tile(nightOwl ? 'Night owl' : 'Peak hour', fmtHour(fun.peakHour), nightOwl ? `${pct(fun.nightShare)} of your listening happens between midnight and 5am` : `Your favorite hour to listen. Busiest day: ${DAYS_SHORT[fun.peakWeekday]}`),
     fun.loyal ? tile('Most loyal', artistLink(fun.loyal.artist), `On rotation for ${(fun.loyal.span / (365.25 * 86400000)).toFixed(1)} years`, { small: true }) : '',
     fun.skipRate != null ? tile('Skip rate', pct(fun.skipRate), 'Of plays you skipped (where the service records skips)') : '',
-    genres.list.length ? tile('Top genre all time', esc(genres.list[0].genre), `${fmtNum(genres.list[0].ms / 3600000)} h across ${plural(genres.list[0].artists, 'artist')}`, { small: true }) : '',
   ].join('');
 
   const hours = ds.hourHistogram();
