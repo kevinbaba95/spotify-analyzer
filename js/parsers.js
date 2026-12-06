@@ -366,18 +366,72 @@ export function parseSources(sources) {
   return { plays, genres, report };
 }
 
-/** Merge new plays into existing ones, dropping duplicates (same minute + artist + track). */
+/**
+ * Merge new plays into existing ones, dropping duplicates.
+ *
+ * Same-source duplicates share the same minute + artist + track.
+ * Last.fm ('l') records when a song *started*; Spotify/Apple record when it *ended*,
+ * so a Last.fm scrobble and the matching export play are paired when the export
+ * play ends between 2 minutes before and 20 minutes after the scrobble. When such a
+ * pair is found the export play wins, because it knows how long you really listened.
+ */
+const CROSS_BEFORE = 2 * 60000;
+const CROSS_AFTER = 20 * 60000;
+
 export function mergePlays(existing, incoming) {
-  const seen = new Set();
   const keyOf = p => `${Math.floor(p.t / 60000)}|${normalize(p.artist)}|${normalize(p.track)}`;
+  const trackKey = p => `${normalize(p.artist)}|${normalize(p.track)}`;
+  const exact = new Set();
+  const byTrack = new Map(); // trackKey -> existing plays sorted by t
   const out = [];
-  for (const p of existing) { const k = keyOf(p); if (!seen.has(k)) { seen.add(k); out.push(p); } }
-  let added = 0;
+  for (const p of existing) {
+    const k = keyOf(p);
+    if (exact.has(k)) continue;
+    exact.add(k);
+    out.push(p);
+    const tk = trackKey(p);
+    let list = byTrack.get(tk);
+    if (!list) byTrack.set(tk, list = []);
+    list.push(p);
+  }
+  for (const list of byTrack.values()) list.sort((a, b) => a.t - b.t);
+
+  const paired = new Set();
+  const replaced = new Map(); // existing play -> incoming replacement
+  let added = 0, upgraded = 0;
+
+  const findPartner = (p) => {
+    const list = byTrack.get(trackKey(p));
+    if (!list) return null;
+    const isL = p.src === 'l';
+    // Window on the existing play's time, relative to p
+    const lo = isL ? p.t - CROSS_BEFORE : p.t - CROSS_AFTER;
+    const hi = isL ? p.t + CROSS_AFTER : p.t + CROSS_BEFORE;
+    let a = 0, b = list.length;
+    while (a < b) { const m = (a + b) >>> 1; if (list[m].t < lo) a = m + 1; else b = m; }
+    for (let i = a; i < list.length && list[i].t <= hi; i++) {
+      const q = list[i];
+      if (paired.has(q)) continue;
+      if ((q.src === 'l') === isL) continue; // only pair across Last.fm <-> export
+      return q;
+    }
+    return null;
+  };
+
   for (const p of incoming) {
     const k = keyOf(p);
-    if (seen.has(k)) continue;
-    seen.add(k); out.push(p); added++;
+    if (exact.has(k)) continue;
+    const partner = findPartner(p);
+    if (partner) {
+      paired.add(partner);
+      if (partner.src === 'l' && p.src !== 'l') { replaced.set(partner, p); upgraded++; }
+      continue;
+    }
+    exact.add(k);
+    out.push(p);
+    added++;
   }
-  out.sort((a, b) => a.t - b.t);
-  return { plays: out, added, duplicates: incoming.length - added };
+  const plays = replaced.size ? out.map(p => replaced.get(p) ?? p) : out;
+  plays.sort((a, b) => a.t - b.t);
+  return { plays, added, duplicates: incoming.length - added, upgraded };
 }

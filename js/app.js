@@ -3,7 +3,10 @@
 import { Dataset } from './model.js';
 import { collectSources, parseSources, mergePlays } from './parsers.js';
 import { dbGet, dbSet, dbClear } from './db.js';
-import { lookupGenres } from './genres.js';
+import { lookupGenres, titleCase } from './genres.js';
+import { LASTFM_API_KEY, SPOTIFY_CLIENT_ID } from './config.js';
+import { getUserInfo, fetchScrobbles, lastfmErrorMessage, LASTFM_EST_MS } from './lastfm.js';
+import { startLogin, completeLogin, isConnected, disconnect, loadLive, spotifyErrorMessage } from './spotify.js';
 import { generateDemo } from './demo.js';
 import { barChart, rankBar, yearHeatmap, initTooltips } from './charts.js';
 import {
@@ -98,7 +101,8 @@ function render() {
 
   let html;
   try {
-    if (state.ds.empty) html = viewWelcome();
+    if (r.name === 'live') html = viewLive(r.params);
+    else if (state.ds.empty) html = viewWelcome();
     else if (r.name === 'search') html = viewSearch(r.params);
     else if (r.name === 'artist') html = viewArtist(r.parts[0], r.params);
     else if (r.name === 'track') html = viewTrack(r.parts[0], r.parts[1], r.params);
@@ -111,7 +115,7 @@ function render() {
   }
   view.innerHTML = html;
   if (!sameRoute) window.scrollTo(0, 0);
-  const titles = { dashboard: 'Dashboard', search: 'Search', top: 'Top charts', years: 'Years', artist: r.parts[0] && state.ds.artistByKey.get(r.parts[0])?.name, track: 'Song' };
+  const titles = { live: 'Spotify live', dashboard: 'Dashboard', search: 'Search', top: 'Top charts', years: 'Years', artist: r.parts[0] && state.ds.artistByKey.get(r.parts[0])?.name, track: 'Song' };
   document.title = `${titles[r.name] ?? 'Rewind'} · Rewind`;
 }
 
@@ -273,40 +277,172 @@ function monthlyChart(series, { metric = 'ms', highlightKey, linkMonths = false,
 
 // ------------------------------------------------------------------ welcome
 
+const UPLOAD_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 14V3M5.5 7.5L10 3l4.5 4.5M3 15v2h14v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const EXT_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" class="ext"><path d="M6 3h7v7M13 3L6 10M11 9v4H3V5h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SPOTIFY_PRIVACY_URL = 'https://www.spotify.com/account/privacy/';
+const APPLE_PRIVACY_URL = 'https://privacy.apple.com/';
+
+function lastfmForm(idSuffix, { prefill = '', submitLabel = 'Import' } = {}) {
+  return `<form class="lastfm-form" data-lastfm-form>
+      <label for="lfm-user-${idSuffix}">Last.fm username</label>
+      <div class="input-row">
+        <input id="lfm-user-${idSuffix}" name="user" type="text" value="${esc(prefill)}" placeholder="e.g. kevinbaba95" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+        <button class="btn btn-primary" type="submit">${esc(submitLabel)}</button>
+      </div>
+    </form>`;
+}
+
+function exportRequestLinks() {
+  return `<div class="btn-row">
+      <a class="btn btn-sm" href="${SPOTIFY_PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Request from Spotify ${EXT_ICON}</a>
+      <a class="btn btn-sm" href="${APPLE_PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Request from Apple ${EXT_ICON}</a>
+    </div>`;
+}
+
 function viewWelcome() {
+  const cards = [];
+  if (LASTFM_API_KEY) {
+    cards.push(`<article class="import-card">
+      <span class="chip chip-accent">No download needed</span>
+      <h3>Import from Last.fm</h3>
+      <p>If Last.fm has been recording (“scrobbling”) your Spotify or Apple Music plays, Rewind pulls your whole history from it in a minute or two.</p>
+      ${lastfmForm('welcome')}
+      <p class="fine">No Last.fm yet? <a href="https://www.last.fm/join" target="_blank" rel="noopener noreferrer">Create an account</a> and <a href="https://www.last.fm/settings/applications" target="_blank" rel="noopener noreferrer">connect Spotify</a>. It records plays from then on.</p>
+    </article>`);
+  }
+  cards.push(`<article class="import-card">
+      <span class="chip">Most complete</span>
+      <h3>Upload your data export</h3>
+      <p>Your full history straight from Spotify or Apple, including how long you listened. Request it once and it arrives by email.</p>
+      ${exportRequestLinks()}
+      <button class="btn btn-primary" type="button" data-action="upload-files">${UPLOAD_ICON} Upload export</button>
+      <p class="fine">Drop the <b>.zip</b> anywhere on this page, or the <b>.json</b> / <b>.csv</b> files inside it.</p>
+    </article>`);
+  if (SPOTIFY_CLIENT_ID) {
+    cards.push(`<article class="import-card">
+      <span class="chip">Live · limited access</span>
+      <h3>Connect Spotify</h3>
+      <p>See your current top artists and songs and your last 50 plays, live from your account. Spotify only lets approved accounts connect.</p>
+      <button class="btn" type="button" data-action="spotify-connect">Connect Spotify</button>
+      <p class="fine">Shows what's popular for you right now. It can't load your full history.</p>
+    </article>`);
+  }
   return `<section class="welcome">
     <h1>When did you first listen to that band?</h1>
-    <p>Upload your Spotify or Apple Music export to explore every song you've played: first listens, top artists by year, and a few fun stats along the way.</p>
-    <div class="drop-card">
-      <div class="btns">
-        <button class="btn btn-primary" type="button" data-action="upload">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 14V3M5.5 7.5L10 3l4.5 4.5M3 15v2h14v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Upload data
-        </button>
-        <button class="btn" type="button" data-action="demo">Try with sample data</button>
-      </div>
-      <div class="muted">Drop the <b>.zip</b> you got from Spotify or Apple, or the <b>.json</b> / <b>.csv</b> files inside it. You can add more files later.</div>
-      <div class="faint" style="font-size:13px">Everything is processed in your browser. Nothing is uploaded to a server.</div>
-    </div>
+    <p>Bring in your listening history to see first listens, your top 5 for every year, and a few fun stats. Everything stays in your browser.</p>
+    <div class="import-grid cols-${cards.length}">${cards.join('')}</div>
+    <p class="demo-link"><button class="btn-link" type="button" data-action="demo">Or try it with sample data</button></p>
     <div class="grid grid-2 howto">
       <div class="card">
-        <h3>Spotify</h3>
+        <h3>Getting your Spotify export</h3>
         <ol>
-          <li>Go to <b>spotify.com → Account → Privacy settings</b> (“Download your data”).</li>
-          <li>Tick <b>Extended streaming history</b> for your full history since you joined (takes up to 30 days). <b>Account data</b> arrives faster but only covers the last year.</li>
-          <li>Upload the zip, or the <code>Streaming_History_Audio_*.json</code> / <code>StreamingHistory_music_*.json</code> files.</li>
+          <li>Open <a href="${SPOTIFY_PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Spotify privacy settings</a> and log in.</li>
+          <li>Tick <b>Extended streaming history</b> for everything since you joined (can take up to 30 days). <b>Account data</b> is faster but only covers the last year.</li>
+          <li>When the email arrives, upload the zip here.</li>
         </ol>
       </div>
       <div class="card">
-        <h3>Apple Music</h3>
+        <h3>Getting your Apple Music export</h3>
         <ol>
-          <li>Go to <b>privacy.apple.com → Request a copy of your data</b>.</li>
-          <li>Select <b>Apple Media Services information</b>. Apple emails you a download link within about a week.</li>
-          <li>Upload the zip (nested zips are fine), or <code>Apple Music Play Activity.csv</code>, plus <code>Apple Music Library Tracks.json</code> for artist and genre info.</li>
+          <li>Open <a href="${APPLE_PRIVACY_URL}" target="_blank" rel="noopener noreferrer">privacy.apple.com</a> and choose <b>Request a copy of your data</b>.</li>
+          <li>Select <b>Apple Media Services information</b>. The link usually arrives within a week.</li>
+          <li>Upload the zip here. Zips inside zips are fine.</li>
         </ol>
       </div>
     </div>
   </section>`;
+}
+
+// ------------------------------------------------------------------ Spotify live
+
+const LIVE_RANGES = [['short_term', 'Last 4 weeks'], ['medium_term', 'Last 6 months'], ['long_term', 'Last 12 months']];
+const live = { cache: {}, loading: null, error: null };
+
+function viewLive(params) {
+  const head = sub => `<div class="page-head"><div><h1>Spotify live</h1><p class="muted">${sub}</p></div>
+    ${isConnected() ? '<button class="btn btn-sm" type="button" data-action="spotify-disconnect">Disconnect</button>' : ''}</div>`;
+  if (!SPOTIFY_CLIENT_ID) {
+    return `${head('Not set up on this site.')}<div class="card empty-note">The Spotify connection hasn't been configured for this site yet.</div>`;
+  }
+  if (!isConnected()) {
+    return `${head('Your current top artists and songs, straight from your Spotify account.')}
+      <div class="card connect-card">
+        <h3>Connect your Spotify account</h3>
+        <p class="muted">Rewind asks Spotify for read-only access to your top artists, top songs and recently played tracks. Your login stays with Spotify, and the connection ends when you close this tab.</p>
+        ${live.error ? `<p class="error-text" role="alert">${esc(spotifyErrorMessage(live.error))}</p>` : ''}
+        <button class="btn btn-primary" type="button" data-action="spotify-connect">Connect Spotify</button>
+        <p class="fine">Spotify only allows accounts the site owner has approved (up to 5). For your full history, <a href="#/">upload your export</a>${LASTFM_API_KEY ? ' or import from Last.fm' : ''}.</p>
+      </div>`;
+  }
+  const range = LIVE_RANGES.some(([v]) => v === params.get('range')) ? params.get('range') : 'short_term';
+  const rangeSeg = seg(LIVE_RANGES.map(([v, l]) => [v, l, `range=${v}`]), range);
+  const data = live.cache[range];
+  if (live.error && !data) {
+    return `${head('Your current top artists and songs, straight from your Spotify account.')}
+      <div class="card connect-card"><h3>Couldn't load your Spotify data</h3>
+        <p class="error-text" role="alert">${esc(spotifyErrorMessage(live.error))}</p>
+        <div class="btn-row"><button class="btn btn-primary" type="button" data-action="spotify-retry">Try again</button>
+        <button class="btn" type="button" data-action="spotify-disconnect">Disconnect</button></div></div>`;
+  }
+  if (!data) {
+    if (live.loading !== range) loadLiveRange(range);
+    return `${head('Loading from Spotify…')}<div class="controls" style="margin-bottom:16px">${rangeSeg}</div>
+      <div class="grid grid-2"><div class="card skeleton"></div><div class="card skeleton"></div></div>`;
+  }
+  const ds = state.ds;
+  const sinceNote = name => {
+    const a = ds.artistByKey.get(normalize(name));
+    return a ? `In your history since ${fmtDate(a.first, { month: 'short', year: 'numeric' })}` : '';
+  };
+  const nameLink = name => {
+    const a = ds.artistByKey.get(normalize(name));
+    return a ? `<a href="${esc(artistHref(a))}">${esc(name)}</a>` : esc(name);
+  };
+  const img = (src, round) => src
+    ? `<img src="${esc(src)}" alt="" width="40" height="40" loading="lazy" class="${round ? 'round' : ''}">`
+    : `<span class="img-ph${round ? ' round' : ''}" aria-hidden="true"></span>`;
+  const artists = data.artists.map((a, i) => {
+    const meta = [a.genres.slice(0, 2).map(titleCase).join(', '), sinceNote(a.name)].filter(Boolean).join(' · ');
+    return `<li><span class="rank">${i + 1}</span>${img(a.image, true)}<span class="main"><span class="title">${nameLink(a.name)}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ''}</span></li>`;
+  }).join('');
+  const tracks = data.tracks.map((t, i) => `<li><span class="rank">${i + 1}</span>${img(t.image, false)}<span class="main">
+      <span class="title">${esc(t.name)}</span><span class="meta">${t.artists.map(nameLink).join(', ')}</span></span></li>`).join('');
+  const recent = data.recent
+    ? `<section class="section"><div class="section-head"><h2>Recently played</h2><span class="muted">${data.recent.length === 1 ? "Your last play" : `Your last ${data.recent.length} plays`}</span></div>
+        <div class="card"><div class="table-wrap"><table class="data"><thead><tr><th>Played</th><th>Song</th><th>Artist</th></tr></thead><tbody>
+        ${data.recent.map(r => `<tr><td class="date">${esc(fmtDateTime(r.playedAt))}</td><td class="title">${esc(r.name)}</td><td class="sub">${r.artists.map(nameLink).join(', ')}</td></tr>`).join('')}
+        </tbody></table></div></div></section>`
+    : '';
+  const who = data.me ? `Connected as <b>${esc(data.me.name)}</b>. ` : '';
+  return `${head(`${who}Spotify ranks these from your recent listening. It doesn't share play counts.`)}
+    <div class="controls" style="margin-bottom:16px">${rangeSeg}</div>
+    <div class="grid grid-2">
+      <div class="card"><h3>Top artists</h3>${artists ? `<ol class="livelist">${artists}</ol>` : '<div class="empty-note">Not enough listening in this period yet.</div>'}</div>
+      <div class="card"><h3>Top songs</h3>${tracks ? `<ol class="livelist">${tracks}</ol>` : '<div class="empty-note">Not enough listening in this period yet.</div>'}</div>
+    </div>
+    ${recent}`;
+}
+
+async function loadLiveRange(range) {
+  live.loading = range;
+  live.error = null;
+  try {
+    const data = await loadLive(SPOTIFY_CLIENT_ID, range);
+    live.cache[range] = data;
+    // Spotify knows artist genres; use them where we have none.
+    let changed = false;
+    for (const a of data.artists) {
+      const k = normalize(a.name);
+      if (a.genres[0] && !state.genres[k]) { state.genres[k] = titleCase(a.genres[0]); changed = true; }
+    }
+    if (changed) dbSet('genres', state.genres).catch(() => {});
+  } catch (e) {
+    console.error(e);
+    live.error = e;
+  } finally {
+    live.loading = null;
+    if (parseRoute().name === 'live') render();
+  }
 }
 
 // ------------------------------------------------------------------ dashboard
@@ -787,6 +923,23 @@ function openSettings() {
         <legend>Theme</legend>
         ${[['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<label class="opt"><input type="radio" name="theme" value="${v}"${s.theme === v ? ' checked' : ''}> ${l}</label>`).join('')}
       </fieldset>
+      ${LASTFM_API_KEY ? `<fieldset>
+        <legend>Last.fm</legend>
+        <div class="muted" style="font-size:14px">${state.meta.lastfm ? `Imported from <b>${esc(state.meta.lastfm.user)}</b>, last updated ${fmtDate(state.meta.lastfm.syncedAt)}.` : 'Import your full scrobble history with just a username.'}</div>
+        <div class="btn-row" style="margin-top:10px">
+          ${state.meta.lastfm ? `<button class="btn btn-sm" type="button" data-action="lastfm-update">Get new scrobbles</button>` : ''}
+          <button class="btn btn-sm" type="button" data-action="add-data">${state.meta.lastfm ? 'Import another account' : 'Import from Last.fm'}</button>
+        </div>
+      </fieldset>` : ''}
+      ${SPOTIFY_CLIENT_ID ? `<fieldset>
+        <legend>Spotify live</legend>
+        <div class="muted" style="font-size:14px">${isConnected() ? 'Connected in this tab.' : 'Not connected.'} Shows your current top artists and songs.</div>
+        <div class="btn-row" style="margin-top:10px">
+          ${isConnected()
+            ? '<a class="btn btn-sm" href="#/live" data-action="close-dialog">Open Spotify live</a><button class="btn btn-sm" type="button" data-action="spotify-disconnect">Disconnect</button>'
+            : '<button class="btn btn-sm" type="button" data-action="spotify-connect">Connect Spotify</button>'}
+        </div>
+      </fieldset>` : ''}
       <fieldset>
         <legend>Genres</legend>
         <div class="muted" style="font-size:14px">${Object.entries(state.genres).filter(([k, v]) => v && !k.startsWith('__miss:')).length} artists have a genre. Spotify exports have none, so Rewind can look up your top artists on MusicBrainz.</div>
@@ -858,6 +1011,98 @@ async function importFiles(files) {
   } finally {
     importing = false;
   }
+}
+
+function progressDialog(title) {
+  openDialog(`<div class="d-body" style="text-align:center"><div class="spinner"></div><h2>${esc(title)}</h2>
+    <div class="muted" data-progress>Starting…</div>
+    <div class="progress" data-bar hidden><span style="width:0%"></span></div></div>
+    <div class="d-foot" style="justify-content:center"><button class="btn" type="button" data-action="cancel-import">Cancel</button></div>`, { closable: false });
+  return (text, fraction) => {
+    const el = dialog().querySelector('[data-progress]');
+    if (el) el.textContent = text;
+    const bar = dialog().querySelector('[data-bar]');
+    if (bar && fraction != null) { bar.hidden = false; bar.firstElementChild.style.width = `${Math.round(fraction * 100)}%`; }
+  };
+}
+
+let importCtrl = null;
+async function importLastfm(rawUser) {
+  const user = String(rawUser ?? '').trim();
+  if (importing || !user || !LASTFM_API_KEY) return;
+  importing = true;
+  const ctrl = (importCtrl = new AbortController());
+  const progress = progressDialog('Importing from Last.fm');
+  try {
+    progress('Checking your Last.fm account…');
+    const info = await getUserInfo(user, LASTFM_API_KEY, ctrl.signal);
+    const prev = state.meta.lastfm;
+    const sameUser = !state.meta.demo && prev && normalize(prev.user) === normalize(info.name);
+    const fromMs = sameUser ? prev.lastTs : 0;
+    const { plays } = await fetchScrobbles({
+      user: info.name, apiKey: LASTFM_API_KEY, fromMs, signal: ctrl.signal,
+      onProgress: ({ done, totalPages, total }) => progress(
+        `Downloaded ${fmtNum(Math.min(done * 200, total))} of ${fmtNum(total)} scrobbles…`, done / totalPages),
+    });
+    if (!plays.length) {
+      openDialog(`<form method="dialog"><div class="d-body"><h2>${sameUser ? 'You’re up to date' : 'No scrobbles found'}</h2>
+        <p class="muted">${sameUser ? `There are no new scrobbles for ${esc(info.name)} since the last import.` : `Last.fm has no recorded plays for ${esc(info.name)} yet.`}</p></div>
+        <div class="d-foot"><button class="btn btn-primary" value="close">OK</button></div></form>`);
+      return;
+    }
+    progress('Building your stats…', 1);
+    await new Promise(r => setTimeout(r, 30));
+    if (state.meta.demo) { state.raw = []; state.genres = {}; state.meta = { sources: [], demo: false }; }
+    const merged = mergePlays(state.raw, plays);
+    let lastTs = fromMs || 0;
+    for (const p of plays) if (p.t > lastTs) lastTs = p.t;
+    state.raw = merged.plays;
+    state.meta.lastfm = { user: info.name, lastTs, syncedAt: Date.now() };
+    const srcName = `Last.fm · ${info.name}`;
+    const sources = (state.meta.sources ?? []).filter(x => x.name !== srcName);
+    const prevCount = (state.meta.sources ?? []).find(x => x.name === srcName)?.plays ?? 0;
+    sources.push({ name: srcName, kind: 'Last.fm scrobbles', plays: prevCount + plays.length });
+    state.meta.sources = sources;
+    rebuild();
+    await persist();
+    location.hash = '#/';
+    render();
+    const matched = merged.duplicates;
+    openDialog(`<form method="dialog"><div class="d-body"><h2>Imported ${plural(merged.added, 'play')} from Last.fm</h2>
+      <p class="muted" style="margin-top:0">${matched ? `${plural(matched, 'scrobble')} ${matched === 1 ? 'was' : 'were'} already in your history (for example from your Spotify export) and counted once. ` : ''}You now have ${fmtNum(state.ds.n)} plays from ${fmtDate(state.ds.first)} to ${fmtDate(state.ds.last)}.</p>
+      <p class="fine">Last.fm doesn't record how long you listened, so listening time for these plays is estimated at ${LASTFM_EST_MS / 60000} minutes each. Use “Get new scrobbles” in settings to update later.</p></div>
+      <div class="d-foot"><button class="btn btn-primary" value="close">Let's go</button></div></form>`);
+  } catch (e) {
+    if (e.name === 'AbortError') { closeDialog(); toast('Import cancelled. Nothing was changed.'); return; }
+    console.error(e);
+    openDialog(`<form method="dialog"><div class="d-body"><h2>Last.fm import failed</h2><p class="muted">${esc(lastfmErrorMessage(e, user))}</p></div>
+      <div class="d-foot"><button class="btn btn-primary" value="close">OK</button></div></form>`);
+  } finally {
+    importing = false;
+    importCtrl = null;
+  }
+}
+
+/** "Upload data" chooser: files or Last.fm. */
+function openAddData() {
+  if (!LASTFM_API_KEY) { document.getElementById('file-input').click(); return; }
+  const prev = state.meta.lastfm;
+  openDialog(`<div class="d-body">
+      <h2>Add listening data</h2>
+      <p class="muted" style="margin-top:0">New plays are merged with what you already have. Duplicates are counted once.</p>
+      <section class="add-option">
+        <h3>Upload your data export</h3>
+        <p class="muted">The .zip from Spotify or Apple, or the files inside it.</p>
+        <div class="btn-row"><button class="btn btn-primary" type="button" data-action="upload-files">${UPLOAD_ICON} Choose files</button></div>
+        <p class="fine">Don't have it yet? <a href="${SPOTIFY_PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Request from Spotify</a> · <a href="${APPLE_PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Request from Apple</a></p>
+      </section>
+      <section class="add-option">
+        <h3>Import from Last.fm</h3>
+        <p class="muted">Your whole scrobble history, no download needed.</p>
+        ${lastfmForm('dialog', { prefill: prev?.user ?? '', submitLabel: prev ? 'Import / update' : 'Import' })}
+      </section>
+    </div>
+    <div class="d-foot"><button class="btn" type="button" data-action="close-dialog">Close</button></div>`);
 }
 
 function reportList(report, skipped = []) {
@@ -946,7 +1191,15 @@ function wire() {
     const act = e.target.closest('[data-action]');
     if (!act) return;
     const a = act.dataset.action;
-    if (a === 'upload') fileInput.click();
+    if (a === 'upload') openAddData();
+    else if (a === 'upload-files') { closeDialog(); fileInput.click(); }
+    else if (a === 'add-data') openAddData();
+    else if (a === 'close-dialog') closeDialog();
+    else if (a === 'cancel-import') importCtrl?.abort();
+    else if (a === 'lastfm-update') { if (state.meta.lastfm) importLastfm(state.meta.lastfm.user); }
+    else if (a === 'spotify-connect') startLogin(SPOTIFY_CLIENT_ID).catch(err => toast(spotifyErrorMessage(err)));
+    else if (a === 'spotify-disconnect') { disconnect(); live.cache = {}; live.error = null; closeDialog(); render(); toast('Disconnected from Spotify.'); }
+    else if (a === 'spotify-retry') { live.error = null; live.cache = {}; render(); }
     else if (a === 'demo') loadDemo();
     else if (a === 'genres') runGenreLookup();
     else if (a === 'clear') clearAll();
@@ -967,7 +1220,13 @@ function wire() {
     }
   });
 
-  document.getElementById('upload-btn').addEventListener('click', () => fileInput.click());
+  document.getElementById('upload-btn').addEventListener('click', openAddData);
+  document.addEventListener('submit', e => {
+    const form = e.target.closest('form[data-lastfm-form]');
+    if (!form) return;
+    e.preventDefault();
+    importLastfm(form.elements.user.value);
+  });
   document.getElementById('settings-btn').addEventListener('click', openSettings);
   dialog().addEventListener('cancel', e => { if (!dialog().dataset.closable) e.preventDefault(); });
   dialog().addEventListener('click', e => { if (e.target === dialog() && dialog().dataset.closable) closeDialog(); });
@@ -1013,6 +1272,14 @@ async function boot() {
   applyTheme();
   initTooltips();
   wire();
+  if (SPOTIFY_CLIENT_ID) {
+    document.querySelector('[data-nav="live"]')?.removeAttribute('hidden');
+    try {
+      if (await completeLogin(SPOTIFY_CLIENT_ID)) toast('Connected to Spotify.');
+    } catch (e) {
+      live.error = e;
+    }
+  }
   const [plays, genres, meta] = await Promise.all([dbGet('plays'), dbGet('genres'), dbGet('meta')]);
   if (Array.isArray(plays)) state.raw = plays;
   if (genres && typeof genres === 'object') state.genres = genres;

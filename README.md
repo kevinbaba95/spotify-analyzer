@@ -43,6 +43,28 @@ Files used: `Apple Music Play Activity.csv` (per play), `Apple Music - Play Hist
 By default a play counts if it lasted **30 seconds or more** (Spotify's definition of a
 stream). You can change that in settings.
 
+### Without downloading anything
+
+Two optional connections, both off until you fill in `js/config.js`:
+
+**Last.fm import (full history).** If someone's Last.fm account has been scrobbling their
+Spotify or Apple Music plays, Rewind pulls the whole history by username, and *Get new
+scrobbles* in settings fetches only what's new. Last.fm doesn't record listening time, so each
+scrobble counts as an estimated 3.5 minutes; when you later upload a real export, the matching
+plays are swapped for the exact ones.
+Setup: create an API key at <https://www.last.fm/api/account/create> and set `LASTFM_API_KEY`.
+
+**Spotify live (top artists, top songs, last 50 plays).** Spotify's API can't return full
+history, so this is a live view next to the export. It uses the PKCE login flow entirely in the
+browser, with no secret and no server.
+Setup: create an app at <https://developer.spotify.com/dashboard>, add the site URL as a
+redirect URI (for example `https://rewind.kstutz.ch/`, trailing slash included, plus
+`http://127.0.0.1:8080/` for local testing), tick *Web API*, and set `SPOTIFY_CLIENT_ID`.
+New Spotify apps run in development mode: only accounts added under *User Management* can
+connect, and the app owner needs Spotify Premium.
+
+Both values are public by design (they ship to every visitor's browser). Neither is a secret.
+
 ## Running it
 
 There's no build step and no dependencies. It's plain HTML, CSS and ES modules. Serve the folder
@@ -65,7 +87,7 @@ Every push to the production branch goes live automatically.
 ### Tests
 
 ```bash
-npm test             # node --test: CSV, zip, Spotify/Apple parsers, aggregation
+npm test             # node --test: CSV, zip, Spotify/Apple/Last.fm parsers, merging, aggregation
 ```
 
 ## Code map
@@ -78,5 +100,8 @@ npm test             # node --test: CSV, zip, Spotify/Apple parsers, aggregation
 | `js/model.js` | `Dataset`: indexes plays; top lists, ranges, search, streaks and other stats |
 | `js/app.js` | Hash router, views, upload flow, settings |
 | `js/charts.js` | Bar charts, calendar heatmap, tooltips |
+| `js/lastfm.js` | Last.fm API client: user info, paged scrobble download, error messages |
+| `js/spotify.js` | Spotify PKCE login, token refresh, top items and recently played |
+| `js/config.js` | Last.fm API key and Spotify client ID (empty = feature hidden) |
 | `js/genres.js` | Optional MusicBrainz genre lookup |
 | `js/demo.js` | Generated sample data (fictional artists) |
