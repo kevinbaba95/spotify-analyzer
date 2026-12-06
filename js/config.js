@@ -10,4 +10,4 @@
 //
 // Leave a value empty to hide that feature.
 export const LASTFM_API_KEY = '';
-export const SPOTIFY_CLIENT_ID = '';
+export const SPOTIFY_CLIENT_ID = '82150aa19ce148e38d96fe409add0b10';
