@@ -401,11 +401,12 @@ function viewLive(params) {
   const img = (src, round) => src
     ? `<img src="${esc(src)}" alt="" width="40" height="40" loading="lazy" class="${round ? 'round' : ''}">`
     : `<span class="img-ph${round ? ' round' : ''}" aria-hidden="true"></span>`;
-  const artists = data.artists.map((a, i) => {
+  const unavailable = '<div class="empty-note">Spotify didn’t send this part. Try again in a moment.</div>';
+  const artists = (data.artists || []).map((a, i) => {
     const meta = [a.genres.slice(0, 2).map(titleCase).join(', '), sinceNote(a.name)].filter(Boolean).join(' · ');
     return `<li><span class="rank">${i + 1}</span>${img(a.image, true)}<span class="main"><span class="title">${nameLink(a.name)}</span>${meta ? `<span class="meta">${esc(meta)}</span>` : ''}</span></li>`;
   }).join('');
-  const tracks = data.tracks.map((t, i) => `<li><span class="rank">${i + 1}</span>${img(t.image, false)}<span class="main">
+  const tracks = (data.tracks || []).map((t, i) => `<li><span class="rank">${i + 1}</span>${img(t.image, false)}<span class="main">
       <span class="title">${esc(t.name)}</span><span class="meta">${t.artists.map(nameLink).join(', ')}</span></span></li>`).join('');
   const recent = data.recent
     ? `<section class="section"><div class="section-head"><h2>Recently played</h2><span class="muted">${data.recent.length === 1 ? "Your last play" : `Your last ${data.recent.length} plays`}</span></div>
@@ -416,9 +417,10 @@ function viewLive(params) {
   const who = data.me ? `Connected as <b>${esc(data.me.name)}</b>. ` : '';
   return `${head(`${who}Spotify ranks these from your recent listening. It doesn't share play counts.`)}
     <div class="controls" style="margin-bottom:16px">${rangeSeg}</div>
+    ${data.failed?.length ? `<p class="error-text" role="status" style="margin:0 0 16px">Couldn’t load ${esc(data.failed.join(' and '))}: ${esc(data.failedReason)} <button class="btn-link" data-action="spotify-retry">Try again</button></p>` : ''}
     <div class="grid grid-2">
-      <div class="card"><h3>Top artists</h3>${artists ? `<ol class="livelist">${artists}</ol>` : '<div class="empty-note">Not enough listening in this period yet.</div>'}</div>
-      <div class="card"><h3>Top songs</h3>${tracks ? `<ol class="livelist">${tracks}</ol>` : '<div class="empty-note">Not enough listening in this period yet.</div>'}</div>
+      <div class="card"><h3>Top artists</h3>${data.artists === null ? unavailable : artists ? `<ol class="livelist">${artists}</ol>` : '<div class="empty-note">Not enough listening in this period yet.</div>'}</div>
+      <div class="card"><h3>Top songs</h3>${data.tracks === null ? unavailable : tracks ? `<ol class="livelist">${tracks}</ol>` : '<div class="empty-note">Not enough listening in this period yet.</div>'}</div>
     </div>
     ${recent}`;
 }
@@ -431,7 +433,7 @@ async function loadLiveRange(range) {
     live.cache[range] = data;
     // Spotify knows artist genres; use them where we have none.
     let changed = false;
-    for (const a of data.artists) {
+    for (const a of data.artists || []) {
       const k = normalize(a.name);
       if (a.genres[0] && !state.genres[k]) { state.genres[k] = titleCase(a.genres[0]); changed = true; }
     }
