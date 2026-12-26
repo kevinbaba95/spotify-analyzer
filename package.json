@@ -1,9 +1,15 @@
 {
   "name": "spotify-analyzer",
+  "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "start": "npx --yes http-server -c-1 -p 8080 .",
+    "start": "node server.js",
+    "dev": "npx --yes http-server -c-1 -p 8080 .",
     "test": "node --test test/*.test.js"
   }
 }

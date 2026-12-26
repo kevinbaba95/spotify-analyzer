@@ -71,12 +71,19 @@ There's no build step and no dependencies. It's plain HTML, CSS and ES modules. 
 with any static file server:
 
 ```bash
-npm start            # npx http-server on http://localhost:8080
+npm run dev          # npx http-server on http://localhost:8080
 # or
 python3 -m http.server 8080
 ```
 
 (Opening `index.html` directly from disk won't work because browsers block ES modules on `file://`.)
+
+### The publik version
+
+`npm start` runs `server.js`, the version people install from [publik](https://publikhq.com). It shows
+**Sign in with publik** before the app opens, and publik counts app opens and time in use (never
+listening data). Set `PUBLIK_TELEMETRY=0` to turn the counting off. The hosted site has no publik login.
+`publik-app-token.txt` is public by design: it only identifies the app.
 
 ### Deploying
 
@@ -94,6 +101,8 @@ npm test             # node --test: CSV, zip, Spotify/Apple/Last.fm parsers, mer
 
 | File | What it does |
 | --- | --- |
+| `server.js` | Local start server with the publik login (`npm start`) |
+| `publik.js` | publik's module: sign-in and usage counting |
 | `js/zip.js` | Small ZIP reader (deflate via `DecompressionStream`, ZIP64, nested zips) |
 | `js/csv.js` | RFC 4180 CSV parser |
 | `js/parsers.js` | Detects and parses Spotify / Apple Music files into plays; de-duplication |
@@ -105,3 +114,7 @@ npm test             # node --test: CSV, zip, Spotify/Apple/Last.fm parsers, mer
 | `js/config.js` | Last.fm API key and Spotify client ID (empty = feature hidden) |
 | `js/genres.js` | Optional MusicBrainz genre lookup |
 | `js/demo.js` | Generated sample data (fictional artists) |
+
+## License
+
+[MIT](LICENSE)
