@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -19,11 +19,12 @@ const until = async fn => {
 
 /** A stand-in for publik, so the tests need no network and no real token. */
 async function fakePublik() {
-  const state = { claimed: false, events: [] };
+  const state = { claimed: false, events: [], installs: [] };
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
     const reply = (status, v) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+    if (req.url === '/api/v1/installs') state.installs.push(JSON.parse(body));
     if (req.url === '/api/v1/installs') return reply(201, { key: 'pk_test', install_id: JSON.parse(body).install_id });
     if (req.url === '/api/v1/wallet') return reply(200, { claim_state: state.claimed ? 'claimed' : 'anonymous', embed_url: `http://127.0.0.1:${state.port}/embed/claim/x` });
     if (req.url === '/api/v1/telemetry') { state.events.push(JSON.parse(body)); return reply(200, {}); }
@@ -83,6 +84,8 @@ test('publik version: nothing opens before sign-in, everything after it', async 
     await until(async () => publik.events.length);
     assert.equal(publik.events[0].event, 'app_opened');
     assert.equal(publik.events[0].app, 'rewind');
+    // The computer's name stays on the computer.
+    for (const sent of [...publik.installs, ...publik.events]) assert.ok(!JSON.stringify(sent).includes(hostname()) && !('device_name' in sent));
   } finally { await app.stop(); publik.close(); }
 });
 

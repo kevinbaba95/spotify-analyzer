@@ -1,4 +1,5 @@
 // Converted to plain JavaScript from https://publikhq.com/sdk/publik.ts.md
+// Changed for Rewind: the computer's name (device_name) is not sent to publik.
 // publik.js — Sign in with publik, usage counting, and publik API as one provider option.
 // At app start, before any screen of your own: `const gate = await ensureSignedIn(ui)`. It
 //   1. loads or provisions this computer's publik key (POST /api/v1/installs);
@@ -10,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
-import { arch, homedir, hostname, platform } from "node:os";
+import { arch, homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -90,7 +91,7 @@ export async function provision()                            {
     const res = await fetch(`${ORIGIN}/api/v1/installs`, {
       method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({ app_token: token, app_slug: APP_SLUG, app_version: APP_VERSION, os: OS ?? "linux", ...(arch() === "arm64" || arch() === "x64" ? { arch: arch() } : {}),
-        device_name: hostname().slice(0, 120), install_id: installId, disclosure_version: 1, dialects: ["chat_completions"] }),
+        install_id: installId, disclosure_version: 1, dialects: ["chat_completions"] }),
     });
     const body = (await res.json().catch(() => ({})))                       ;
     const key                = body.key ?? (res.status === 200 ? prior?.key ?? null : null);
